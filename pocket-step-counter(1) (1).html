@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pocket Step Counter</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#17212b;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:520px;margin:24px auto;padding:18px}
+.card{background:#fff;border-radius:22px;padding:24px 18px;box-shadow:0 8px 28px #16202a12;text-align:center}
+h1{font-size:27px;margin:4px 0 8px}p{color:#65717d;margin:8px 0 20px}
+.count{font-size:76px;font-weight:800;line-height:1.2;margin:18px 0 4px;color:#1769aa}
+.unit{font-size:16px;color:#65717d}
+.status{min-height:48px;margin:20px 0 12px;padding:12px;border-radius:12px;background:#eef5fb;color:#245477;font-size:15px}
+.buttons{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+button{border:0;border-radius:12px;padding:13px 22px;font-size:16px;font-weight:700;cursor:pointer}
+#start{background:#1769aa;color:#fff}#stop{background:#e7edf2;color:#253442}#reset{background:#fff;border:1px solid #d5dde5;color:#253442}
+.note{font-size:13px;line-height:1.7;text-align:right;margin-top:22px;color:#66727e}
+.small{font-size:13px;color:#77838e;margin-top:14px}
+</style>
+</head>
+<body>
+<main>
+ <section class="card">
+  <h1>عداد خطوات الجيب</h1>
+  <p>عدّاد تجريبي باستخدام مستشعر حركة الهاتف</p>
+  <div class="count" id="count">0</div>
+  <div class="unit">خطوة</div>
+  <div class="status" id="status">اضغط «ابدأ» ثم انتظر 5 ثوانٍ قبل المشي.</div>
+  <div class="buttons">
+   <button id="start">ابدأ العد</button>
+   <button id="stop" disabled>إيقاف</button>
+   <button id="reset">تصفير</button>
+  </div>
+  <div class="small" id="warmup"></div>
+  <div class="note">مهم: بعد الضغط على «ابدأ»، عندك 5 ثوانٍ لوضع الهاتف في جيبك وتركه يستقر. الحركة خلال هذه الثواني لن تُحسب. بعد ذلك ابدأ المشي.</div>
+ </section>
+</main>
+<script>
+const countEl=document.getElementById('count');
+const statusEl=document.getElementById('status');
+const warmupEl=document.getElementById('warmup');
+const startBtn=document.getElementById('start');
+const stopBtn=document.getElementById('stop');
+let steps=0, running=false, readyAt=0, gravity=9.8, smooth=0, armed=true, lastStep=0, listenerAttached=false;
+const THRESHOLD=1.35, MIN_GAP=360, WARMUP_MS=5000;
+
+function update(){countEl.textContent=steps}
+function handleMotion(e){
+ if(!running) return;
+ const a=e.acceleration;
+ const ag=e.accelerationIncludingGravity;
+ let x,y,z;
+ if(a && a.x!==null && a.y!==null && a.z!==null){x=a.x;y=a.y;z=a.z;}
+ else if(ag && ag.x!==null && ag.y!==null && ag.z!==null){
+   const mag=Math.sqrt(ag.x*ag.x+ag.y*ag.y+ag.z*ag.z);
+   gravity=gravity*0.92+mag*0.08;
+   const dynamic=mag-gravity;
+   x=dynamic;y=0;z=0;
+ } else return;
+ const mag=Math.sqrt(x*x+y*y+z*z);
+ smooth=smooth*0.72+mag*0.28;
+ const now=Date.now();
+ if(now<readyAt) return;
+ if(smooth<THRESHOLD*0.48) armed=true;
+ if(armed && smooth>THRESHOLD && now-lastStep>MIN_GAP){
+   steps++;update();lastStep=now;armed=false;
+ }
+}
+async function start(){
+ if(running)return;
+ if(typeof DeviceMotionEvent==='undefined'){
+   statusEl.textContent='المتصفح لا يدعم مستشعر الحركة. جرّب Chrome على الهاتف.';
+   return;
+ }
+ try{
+  if(typeof DeviceMotionEvent.requestPermission==='function'){
+   const permission=await DeviceMotionEvent.requestPermission();
+   if(permission!=='granted'){statusEl.textContent='لم يتم السماح بالوصول لمستشعر الحركة.';return;}
+  }
+  steps=0;update();smooth=0;armed=true;lastStep=0;
+  running=true;readyAt=Date.now()+WARMUP_MS;
+  window.addEventListener('devicemotion',handleMotion);
+  listenerAttached=true;
+  startBtn.disabled=true;stopBtn.disabled=false;
+  statusEl.textContent='تهيئة لمدة 5 ثوانٍ… ضع الهاتف في جيبك واتركه يستقر.';
+  let remaining=5;
+  warmupEl.textContent='بدء العد بعد: 5';
+  const timer=setInterval(()=>{
+   remaining--;
+   if(!running){clearInterval(timer);warmupEl.textContent='';return;}
+   if(remaining>0){warmupEl.textContent='بدء العد بعد: '+remaining;}
+   else{clearInterval(timer);warmupEl.textContent='العدّ شغّال الآن — ابدأ المشي.';statusEl.textContent='العدّ شغّال. امشِ بشكل طبيعي.';}
+  },1000);
+ }catch(err){statusEl.textContent='تعذّر تشغيل المستشعر. افتح الصفحة من Chrome واسمح بالحركة إذا طُلب منك.';}
+}
+function stop(){
+ running=false;
+ if(listenerAttached){window.removeEventListener('devicemotion',handleMotion);listenerAttached=false;}
+ startBtn.disabled=false;stopBtn.disabled=true;
+ statusEl.textContent='تم إيقاف العد. إجمالي الخطوات: '+steps;
+ warmupEl.textContent='';
+}
+startBtn.addEventListener('click',start);
+stopBtn.addEventListener('click',stop);
+document.getElementById('reset').addEventListener('click',()=>{steps=0;update();if(running)statusEl.textContent='تم تصفير العداد. العدّ مستمر.';else statusEl.textContent='تم التصفير. اضغط «ابدأ» للبدء.';});
+</script>
+</body>
+</html>
