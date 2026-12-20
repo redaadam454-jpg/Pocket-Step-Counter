@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#102b46">
+<title>Pocket Step Counter</title>
+<style>
+:root{color-scheme:dark;--bg:#081725;--panel:#102b46;--panel2:#153754;--accent:#39d6a0;--muted:#a9bdca;--white:#f4fbff}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(160deg,#0b2236,#07131f);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--white);min-height:100vh;display:flex;justify-content:center}
+main{width:min(100%,520px);padding:24px 18px 36px}
+header{text-align:center;margin:18px 0 26px}
+.logo{width:58px;height:58px;border-radius:18px;background:#153754;display:grid;place-items:center;margin:0 auto 12px;font-size:29px}
+h1{font-size:25px;margin:0 0 6px}
+.sub{color:var(--muted);font-size:14px}
+.card{background:rgba(16,43,70,.92);border:1px solid #244862;border-radius:24px;padding:22px;margin:14px 0;box-shadow:0 12px 35px #0003}
+.status{display:flex;align-items:center;justify-content:center;gap:9px;color:var(--muted);font-size:14px}
+.dot{width:9px;height:9px;border-radius:50%;background:#8799a5}
+.dot.on{background:var(--accent);box-shadow:0 0 12px var(--accent)}
+.count{text-align:center;font-size:76px;font-weight:800;line-height:1.2;letter-spacing:-2px;margin:14px 0 4px;font-variant-numeric:tabular-nums}
+.unit{text-align:center;color:var(--muted);font-size:15px}
+.buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:22px}
+button{border:0;border-radius:15px;padding:15px 12px;font-size:16px;font-weight:700;cursor:pointer}
+#start{background:var(--accent);color:#06251d}
+#stop{background:#244862;color:var(--white)}
+#reset{background:transparent;color:var(--muted);border:1px solid #34536a;width:100%;margin-top:10px}
+button:disabled{opacity:.4;cursor:not-allowed}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:var(--panel2);border-radius:16px;padding:15px;text-align:center}
+.stat strong{display:block;font-size:22px;margin-top:5px}
+.stat span{font-size:12px;color:var(--muted)}
+.note{font-size:13px;line-height:1.7;color:var(--muted);margin:0}
+#message{font-size:13px;line-height:1.6;color:#ffd58a;text-align:center;margin-top:12px;min-height:22px}
+footer{text-align:center;color:#7893a5;font-size:11px;margin-top:18px}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="logo">👟</div>
+  <h1>Pocket Step Counter</h1>
+  <div class="sub">عداد خطوات الجيب — نسخة تجريبية</div>
+</header>
+
+<section class="card">
+  <div class="status"><i class="dot" id="dot"></i><span id="status">متوقف — جاهز للبدء</span></div>
+  <div class="count" id="steps">0</div>
+  <div class="unit">خطوة</div>
+  <div class="buttons">
+    <button id="start">ابدأ العد</button>
+    <button id="stop" disabled>إيقاف</button>
+  </div>
+  <button id="reset">تصفير العداد</button>
+  <div id="message">اضغط «ابدأ العد»، ثم ضع الهاتف في جيبك وامشِ بشكل طبيعي.</div>
+</section>
+
+<section class="card stats">
+  <div class="stat"><span>مدة التشغيل</span><strong id="elapsed">00:00</strong></div>
+  <div class="stat"><span>حالة المستشعر</span><strong id="sensor">بانتظار التشغيل</strong></div>
+</section>
+
+<section class="card">
+  <p class="note"><b>مهم:</b> دي نسخة أولية لاختبار خوارزمية عدّ الخطوات من مستشعر الحركة. ممكن تحسب بعض الاهتزازات كخطوات أو تفوّت خطوات، خصوصًا لو الهاتف بيتحرك بحرية داخل الجيب. العدّ يعمل والصفحة مفتوحة؛ مش مضمون يستمر بعد قفل الصفحة أو إيقاف المتصفح.</p>
+</section>
+<footer>Prototype 0.1 · يعتمد على مستشعر الحركة في الهاتف</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let running=false, steps=0, startAt=0, timer=null, lastStepAt=0;
+let gravity=9.8, smooth=0, noise=0, warmupUntil=0, samples=0, peakArmed=true;
+const STEP_THRESHOLD=1.15;      // initial threshold; tune after real sensor data
+const MIN_STEP_GAP=280;         // reject rapid duplicate peaks
+const MAX_STEP_GAP=1800;
+
+function render(){ $('steps').textContent=steps; }
+function elapsed(){
+  if(!running)return;
+  const s=Math.floor((Date.now()-startAt)/1000);
+  $('elapsed').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+}
+function onMotion(e){
+  const a=e.accelerationIncludingGravity || e.acceleration;
+  if(!a || a.x===null || a.y===null || a.z===null){$('sensor').textContent='غير متاح';return;}
+  const mag=Math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z);
+  // Estimate slow gravity component, then retain short-term movement.
+  gravity=0.88*gravity+0.12*mag;
+  const dynamic=Math.abs(mag-gravity);
+  smooth=0.68*smooth+0.32*dynamic;
+  noise=0.96*noise+0.04*smooth;
+  samples++;
+  $('sensor').textContent='نشط';
+  const now=Date.now();
+  if(now<warmupUntil)return;
+  // Peak-like threshold with a small adaptive component.
+  const threshold=Math.max(STEP_THRESHOLD,noise*2.2);
+  if(smooth < threshold*0.55) peakArmed=true;
+  if(peakArmed && smooth>threshold && (lastStepAt===0 || now-lastStepAt>=MIN_STEP_GAP)){
+    steps++;lastStepAt=now;peakArmed=false;render();
+  }
+}
+async function start(){
+  if(running)return;
+  if(!('DeviceMotionEvent' in window)){
+    $('message').textContent='المتصفح لا يوفّر مستشعر الحركة لهذه الصفحة. جرّب Chrome على أندرويد.';
+    return;
+  }
+  try{
+    if(typeof DeviceMotionEvent.requestPermission==='function'){
+      const permission=await DeviceMotionEvent.requestPermission();
+      if(permission!=='granted')throw new Error('لم يتم السماح بالوصول إلى مستشعر الحركة.');
+    }
+    steps=0;render();gravity=9.8;smooth=0;noise=0;lastStepAt=0;samples=0;peakArmed=true;
+    running=true;startAt=Date.now();warmupUntil=startAt+1200;
+    window.addEventListener('devicemotion',onMotion);
+    $('dot').classList.add('on');$('status').textContent='يتم العد الآن';
+    $('start').disabled=true;$('stop').disabled=false;
+    $('message').textContent='المستشعر يعمل. ضع الهاتف في جيبك وامشِ بشكل طبيعي.';
+    timer=setInterval(elapsed,500);
+    if(navigator.wakeLock?.request){try{window.stepWakeLock=await navigator.wakeLock.request('screen')}catch(_){}}
+  }catch(err){
+    $('message').textContent=err.message||'تعذّر تشغيل المستشعر. تأكد من أذونات الحركة.';
+  }
+}
+function stop(){
+  if(!running)return;
+  running=false;window.removeEventListener('devicemotion',onMotion);
+  clearInterval(timer);$('dot').classList.remove('on');
+  $('status').textContent='متوقف';$('start').disabled=false;$('stop').disabled=true;
+  $('sensor').textContent=samples?'تم تسجيل الحركة':'لا توجد بيانات';
+  $('message').textContent=`انتهى التسجيل. العدد التجريبي: ${steps} خطوة.`;
+  if(window.stepWakeLock){window.stepWakeLock.release().catch(()=>{});window.stepWakeLock=null;}
+}
+$('start').addEventListener('click',start);
+$('stop').addEventListener('click',stop);
+$('reset').addEventListener('click',()=>{if(running)stop();steps=0;render();$('elapsed').textContent='00:00';$('status').textContent='متوقف — جاهز للبدء';$('sensor').textContent='بانتظار التشغيل';$('message').textContent='تم تصفير العداد.';});
+document.addEventListener('visibilitychange',()=>{if(document.hidden && running){$('message').textContent='ملاحظة: قد يوقف المتصفح قراءة المستشعر عند مغادرة الصفحة.';}});
+</script>
+</body>
+</html>
